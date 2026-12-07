@@ -1,4 +1,3 @@
-
 import { requireAdmin, json } from "../../_lib/security.js";
 
 const OWNER = "dlgamesps3";
@@ -8,6 +7,7 @@ const SITE_URL = "https://dlretrogames.pages.dev";
 const ADMIN_URL = "https://dlretrogamesadmin.pages.dev";
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
+const MAX_CUE_SIZE = 1024 * 1024;
 
 const ROM_EXTENSIONS = [
   ".sfc", ".smc", ".nes", ".gba", ".gbc",
@@ -271,7 +271,10 @@ function isRom(filename) {
 function createEmulatorIndex({
   name,
   consoleName,
-  r2Key
+  r2Key,
+  r2CueKey = "",
+  cueFilename = "",
+  binFilename = ""
 }) {
   const core = getCore(consoleName);
 
@@ -279,6 +282,15 @@ function createEmulatorIndex({
   const safeConsole = escapeHtml(consoleName);
 
   const safeR2Key = JSON.stringify(r2Key)
+    .replace(/</g, "\\u003c");
+
+  const safeCueKey = JSON.stringify(r2CueKey)
+    .replace(/</g, "\\u003c");
+
+  const safeCueFilename = JSON.stringify(cueFilename)
+    .replace(/</g, "\\u003c");
+
+  const safeBinFilename = JSON.stringify(binFilename)
     .replace(/</g, "\\u003c");
 
   const safeGameName = JSON.stringify(name)
@@ -362,6 +374,9 @@ body {
 
 <script>
 const r2Key = ${safeR2Key};
+const r2CueKey = ${safeCueKey};
+const cueFilename = ${safeCueFilename};
+const binFilename = ${safeBinFilename};
 
 window.EJS_player = "#game";
 window.EJS_core = ${JSON.stringify(core)};
@@ -372,7 +387,6 @@ window.EJS_startOnLoaded = true;
 
 function showError(message) {
   const game = document.getElementById("game");
-
   game.innerHTML = "";
 
   const box = document.createElement("div");
@@ -383,15 +397,9 @@ function showError(message) {
   game.appendChild(box);
 }
 
-async function startGame() {
-  const token = sessionStorage.getItem("dlrg_customer_token");
-
-  if (!token) {
-    throw new Error("Faça login no site para jogar este jogo VIP.");
-  }
-
+async function getRomBlob(key, token) {
   const response = await fetch(
-    "${ADMIN_URL}/api/rom?key=" + encodeURIComponent(r2Key),
+    "${ADMIN_URL}/api/rom?key=" + encodeURIComponent(key),
     {
       method: "GET",
       headers: {
@@ -402,7 +410,7 @@ async function startGame() {
   );
 
   if (!response.ok) {
-    let message = "Não foi possível carregar a ROM.";
+    let message = "Não foi possível carregar um dos arquivos do jogo.";
 
     try {
       const data = await response.json();
@@ -415,12 +423,41 @@ async function startGame() {
   const blob = await response.blob();
 
   if (!blob.size) {
-    throw new Error("A ROM recebida está vazia.");
+    throw new Error("Um dos arquivos recebidos está vazio.");
   }
 
-  window.EJS_gameUrl = URL.createObjectURL(blob);
+  return blob;
+}
+
+async function startGame() {
+  const token = sessionStorage.getItem("dlrg_customer_token");
+
+  if (!token) {
+    throw new Error("Faça login no site para jogar este jogo VIP.");
+  }
+
+  if (r2CueKey) {
+    const cueBlob = await getRomBlob(r2CueKey, token);
+    const binBlob = await getRomBlob(r2Key, token);
+
+    const cueUrl = URL.createObjectURL(cueBlob);
+    const binUrl = URL.createObjectURL(binBlob);
+
+    window.EJS_gameUrl = cueUrl;
+
+    window.EJS_externalFiles = {
+      [binFilename]: binUrl,
+      ["/" + binFilename]: binUrl
+    };
+
+  } else {
+    const romBlob = await getRomBlob(r2Key, token);
+
+    window.EJS_gameUrl = URL.createObjectURL(romBlob);
+  }
 
   const loader = document.createElement("script");
+
   loader.src =
     "https://cdn.emulatorjs.org/stable/data/loader.js";
 
@@ -448,13 +485,16 @@ function createGamePage({
   coverUrl,
   downloadUrl,
   description,
-  r2Key
+  r2Key,
+  r2CueKey = ""
 }) {
   const safeName = escapeHtml(name);
   const safeConsole = escapeHtml(consoleName);
+
   const safeCover = escapeHtml(
     coverUrl || `${SITE_URL}/img/capas/sem-capa.jpg`
   );
+
   const safeDownload = escapeHtml(downloadUrl);
 
   const safeR2Key = JSON.stringify(r2Key || "")
@@ -462,6 +502,13 @@ function createGamePage({
 
   const safeRomFilename = JSON.stringify(
     String(r2Key || "").split("/").pop() || "jogo.rom"
+  ).replace(/</g, "\\u003c");
+
+  const safeCueKey = JSON.stringify(r2CueKey || "")
+    .replace(/</g, "\\u003c");
+
+  const safeCueFilename = JSON.stringify(
+    String(r2CueKey || "").split("/").pop() || ""
   ).replace(/</g, "\\u003c");
 
   const finalDescription = limitDescription(
@@ -564,9 +611,56 @@ h1{color:#00eaff;font-size:30px}
 <script>
 const ROM_KEY = ${safeR2Key};
 const ROM_FILENAME = ${safeRomFilename};
+const CUE_KEY = ${safeCueKey};
+const CUE_FILENAME = ${safeCueFilename};
 
 const downloadButton = document.getElementById("download-button");
 const downloadMessage = document.getElementById("download-message");
+
+async function downloadProtectedFile(key, filename, token) {
+  const response = await fetch(
+    "${ADMIN_URL}/api/rom?key=" + encodeURIComponent(key),
+    {
+      method: "GET",
+      headers: {
+        Authorization: "Bearer " + token
+      },
+      cache: "no-store"
+    }
+  );
+
+  if (!response.ok) {
+    let message = "Não foi possível baixar o arquivo.";
+
+    try {
+      const data = await response.json();
+      if (data.error) message = data.error;
+    } catch (error) {}
+
+    throw new Error(message);
+  }
+
+  const blob = await response.blob();
+
+  if (!blob.size) {
+    throw new Error("O arquivo recebido está vazio.");
+  }
+
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+
+  link.href = objectUrl;
+  link.download = filename;
+  link.style.display = "none";
+
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+
+  setTimeout(function() {
+    URL.revokeObjectURL(objectUrl);
+  }, 60000);
+}
 
 if (downloadButton) {
   downloadButton.addEventListener("click", async function() {
@@ -579,55 +673,19 @@ if (downloadButton) {
     }
 
     downloadButton.disabled = true;
-    downloadButton.textContent = "VERIFICANDO ACESSO...";
+    downloadButton.textContent = "PREPARANDO...";
     downloadMessage.textContent = "Preparando seu download...";
 
     try {
-      const response = await fetch(
-        "${ADMIN_URL}/api/rom?key=" + encodeURIComponent(ROM_KEY),
-        {
-          method: "GET",
-          headers: {
-            Authorization: "Bearer " + token
-          },
-          cache: "no-store"
-        }
-      );
+      await downloadProtectedFile(ROM_KEY, ROM_FILENAME, token);
 
-      if (!response.ok) {
-        let message = "Não foi possível baixar a ROM.";
-
-        try {
-          const data = await response.json();
-          if (data.error) message = data.error;
-        } catch (error) {}
-
-        throw new Error(message);
+      if (CUE_KEY) {
+        await downloadProtectedFile(CUE_KEY, CUE_FILENAME, token);
       }
 
-      const blob = await response.blob();
-
-      if (!blob.size) {
-        throw new Error("O arquivo recebido está vazio.");
-      }
-
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-
-      link.href = objectUrl;
-      link.download = ROM_FILENAME;
-      link.style.display = "none";
-
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-
-      downloadMessage.textContent =
-        "Download iniciado com sucesso!";
-
-      setTimeout(function() {
-        URL.revokeObjectURL(objectUrl);
-      }, 60000);
+      downloadMessage.textContent = CUE_KEY
+        ? "Downloads do BIN e CUE iniciados!"
+        : "Download iniciado com sucesso!";
 
     } catch (error) {
       downloadMessage.textContent =
@@ -752,6 +810,7 @@ export async function onRequestPost({ request, env }) {
     ).trim();
 
     const rom = form.get("rom") || form.get("zip");
+    const cue = form.get("cue");
     const cover = form.get("cover");
 
     if (!name) {
@@ -815,6 +874,81 @@ export async function onRequestPost({ request, env }) {
       return json({
         error: `O arquivo ${extension} não corresponde ao console ${consoleName}.`
       }, 400);
+    }
+
+    /* VALIDAÇÃO DO CUE DO PS1 */
+
+    let cueFilename = "";
+    let cueContent = null;
+
+    if (
+      cue &&
+      typeof cue.arrayBuffer === "function" &&
+      cue.size > 0
+    ) {
+      if (consoleName !== "PS1") {
+        return json({
+          error: "O arquivo CUE só pode ser enviado para jogos de PS1."
+        }, 400);
+      }
+
+      if (extension !== ".bin") {
+        return json({
+          error: "Para usar CUE, envie a ROM principal no formato BIN."
+        }, 400);
+      }
+
+      if (cue.size > MAX_CUE_SIZE) {
+        return json({
+          error: "O arquivo CUE ultrapassa 1 MB."
+        }, 400);
+      }
+
+      cueFilename = safeRomName(cue.name);
+
+      if (
+        !cueFilename ||
+        !cueFilename.toLowerCase().endsWith(".cue")
+      ) {
+        return json({
+          error: "O arquivo adicional precisa estar no formato CUE."
+        }, 400);
+      }
+
+      const cueText = await cue.text();
+
+      const fileMatches = [
+        ...cueText.matchAll(
+          /^\s*FILE\s+"([^"]+)"\s+BINARY\s*$/gim
+        )
+      ];
+
+      if (fileMatches.length !== 1) {
+        return json({
+          error: 'Este CUE precisa apontar para um único arquivo BIN no formato FILE "arquivo.bin" BINARY.'
+        }, 400);
+      }
+
+      const referencedBin = safeRomName(fileMatches[0][1]);
+
+      if (
+        referencedBin.toLowerCase() !==
+        romFilename.toLowerCase()
+      ) {
+        return json({
+          error: "O nome do BIN indicado dentro do CUE não corresponde ao arquivo BIN enviado."
+        }, 400);
+      }
+
+      cueContent = new Uint8Array(
+        await cue.arrayBuffer()
+      );
+
+      if (!cueContent.length) {
+        return json({
+          error: "O arquivo CUE está vazio."
+        }, 400);
+      }
     }
 
     const romContent = new Uint8Array(
@@ -952,11 +1086,15 @@ export async function onRequestPost({ request, env }) {
       description = await generateDescription(name, consoleName);
     }
 
-    // Chave privada da ROM no R2.
+    // Chaves privadas dos arquivos no R2.
     const r2Key =
       `roms/${consoleName}/${slug}/${romFilename}`;
 
-    // Envia o binário diretamente ao R2.
+    const r2CueKey = cueContent
+      ? `roms/${consoleName}/${slug}/${cueFilename}`
+      : "";
+
+    // Envia a ROM principal ao R2 privado.
     await env.ROMS.put(r2Key, romContent, {
       httpMetadata: {
         contentType: "application/octet-stream",
@@ -964,15 +1102,34 @@ export async function onRequestPost({ request, env }) {
       },
       customMetadata: {
         game: name,
-        console: consoleName
+        console: consoleName,
+        fileType: "ROM"
       }
     });
+
+    // Envia o CUE ao R2, quando fornecido.
+    if (cueContent && r2CueKey) {
+      await env.ROMS.put(r2CueKey, cueContent, {
+        httpMetadata: {
+          contentType: "application/octet-stream",
+          cacheControl: "private, no-store"
+        },
+        customMetadata: {
+          game: name,
+          console: consoleName,
+          fileType: "CUE"
+        }
+      });
+    }
 
     // Página do emulador usa a API VIP.
     const indexHtml = createEmulatorIndex({
       name,
       consoleName,
-      r2Key
+      r2Key,
+      r2CueKey,
+      cueFilename,
+      binFilename: romFilename
     });
 
     const indexBytes = new TextEncoder().encode(indexHtml);
@@ -986,7 +1143,8 @@ export async function onRequestPost({ request, env }) {
       coverUrl,
       description,
       slug,
-      r2Key
+      r2Key,
+      r2CueKey
     };
 
     games = games.filter(game => {
@@ -1013,7 +1171,8 @@ export async function onRequestPost({ request, env }) {
         coverUrl: migratedGame.coverUrl,
         downloadUrl: migratedGame.downloadUrl || "",
         description: migratedGame.description || "",
-        r2Key: migratedGame.r2Key || ""
+        r2Key: migratedGame.r2Key || "",
+        r2CueKey: migratedGame.r2CueKey || ""
       });
 
       pageFiles.set(
@@ -1026,7 +1185,7 @@ export async function onRequestPost({ request, env }) {
       JSON.stringify(games, null, 2)
     );
 
-    // ROM NÃO ENTRA NA LISTA DE ARQUIVOS DO GITHUB.
+    // ROM e CUE NÃO ENTRAM NA LISTA DE ARQUIVOS DO GITHUB.
     const files = [
       {
         githubPath: `${gameDirectory}/index.html`,
@@ -1124,10 +1283,12 @@ export async function onRequestPost({ request, env }) {
       indexGenerated: true,
       updatedGamePages: pageFiles.size,
       rom: romFilename,
+      cue: cueFilename || null,
       storage: "R2 privado",
       romKey: r2Key,
+      cueKey: r2CueKey || null,
       catalogUrl: gamesUrl,
-      message: "Jogo publicado! A ROM foi armazenada no R2 privado e as páginas foram atualizadas."
+      message: "Jogo publicado! A ROM e o CUE, quando enviados, foram armazenados no R2 privado e as páginas foram atualizadas."
     });
 
   } catch (error) {
