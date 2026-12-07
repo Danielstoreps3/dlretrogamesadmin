@@ -1,4 +1,3 @@
-
 const $ = (selector) => document.querySelector(selector);
 
 const loginScreen = $("#login-screen");
@@ -32,7 +31,7 @@ async function api(path, options = {}) {
 }
 
 /* =========================
-   LOGIN
+LOGIN
 ========================= */
 
 function showApp() {
@@ -81,7 +80,7 @@ $("#logout-button")?.addEventListener("click", async () => {
 });
 
 /* =========================
-   VERIFICAR SESSÃO
+VERIFICAR SESSÃO
 ========================= */
 
 async function checkSession() {
@@ -95,7 +94,7 @@ async function checkSession() {
 }
 
 /* =========================
-   MENU LATERAL
+MENU LATERAL
 ========================= */
 
 const panelTitles = {
@@ -139,7 +138,7 @@ document.querySelectorAll("[data-panel]").forEach(button => {
 });
 
 /* =========================
-   DASHBOARD
+DASHBOARD
 ========================= */
 
 function getPlan(user) {
@@ -181,7 +180,7 @@ async function loadDashboard() {
 }
 
 /* =========================
-   USUÁRIOS
+USUÁRIOS
 ========================= */
 
 function getUserName(user) {
@@ -338,7 +337,7 @@ $("#search")?.addEventListener("input", event => {
 });
 
 /* =========================
-   PEDIDOS DE JOGOS
+PEDIDOS DE JOGOS
 ========================= */
 
 const requestsBody = $("#requests-body");
@@ -470,7 +469,7 @@ function renderRequests(requests) {
 refreshRequestsButton?.addEventListener("click", loadRequests);
 
 /* =========================
-   CRIAR USUÁRIO
+CRIAR USUÁRIO
 ========================= */
 
 const createForm = $("#create-form");
@@ -494,9 +493,10 @@ userMode?.addEventListener("change", updateCreationMode);
 updateCreationMode();
 
 async function copyCredentials(username, password) {
-  const text = `Nome: ${$("#user-name").value.trim()}
-Usuário: ${username}
-Senha: ${password}`;
+  const text =
+    `Nome: ${$("#user-name").value.trim()}\n` +
+    `Usuário: ${username}\n` +
+    `Senha: ${password}`;
 
   try {
     if (navigator.clipboard && window.isSecureContext) {
@@ -621,7 +621,7 @@ createForm?.addEventListener("submit", async event => {
 });
 
 /* =========================
-   DESCRIÇÃO AUTOMÁTICA
+DESCRIÇÃO AUTOMÁTICA
 ========================= */
 
 function slugify(value) {
@@ -629,8 +629,8 @@ function slugify(value) {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+    .replace(/[^a-z0-9]+/g, "")
+    .replace(/^-+|-+$/g, "");
 }
 
 async function generateDescription(name, consoleName) {
@@ -730,6 +730,26 @@ const gameNameInput = $("#game-name");
 const gameConsoleInput = $("#game-console");
 const descriptionInput = $("#game-description");
 
+/* =========================
+CAMPO CUE DO PLAYSTATION 1
+========================= */
+
+const cueField = $("#cue-field");
+const cueInput = $("#game-cue");
+
+function updateCueField() {
+  const isPS1 = gameConsoleInput?.value === "PS1";
+
+  cueField?.classList.toggle("hidden", !isPS1);
+
+  if (!isPS1 && cueInput) {
+    cueInput.value = "";
+  }
+}
+
+gameConsoleInput?.addEventListener("change", updateCueField);
+updateCueField();
+
 let descriptionRequest = 0;
 
 async function updateAutomaticDescription() {
@@ -761,7 +781,7 @@ descriptionInput?.addEventListener("input", () => {
 });
 
 /* =========================
-   PRÉVIA DA CAPA
+PRÉVIA DA CAPA
 ========================= */
 
 const coverInput = $("#game-cover");
@@ -804,7 +824,7 @@ removeCoverButton?.addEventListener("click", () => {
 });
 
 /* =========================
-   PUBLICAR JOGO
+PUBLICAR JOGO
 ========================= */
 
 $("#game-form")?.addEventListener("submit", async event => {
@@ -835,6 +855,27 @@ $("#game-form")?.addEventListener("submit", async event => {
     return;
   }
 
+  const selectedConsole = formData.get("console");
+  const romFile = formData.get("rom");
+  const cueFile = formData.get("cue");
+
+  if (selectedConsole === "PS1" && cueFile?.size > 0) {
+    if (!cueFile.name.toLowerCase().endsWith(".cue")) {
+      errorBox.textContent = "Selecione um arquivo CUE válido.";
+      return;
+    }
+
+    if (!romFile.name.toLowerCase().endsWith(".bin")) {
+      errorBox.textContent = "Para usar CUE, selecione o arquivo BIN correspondente.";
+      return;
+    }
+  }
+
+  if (selectedConsole !== "PS1" && cueFile?.size > 0) {
+    errorBox.textContent = "O arquivo CUE só pode ser usado no PlayStation 1.";
+    return;
+  }
+
   button.disabled = true;
   button.textContent = "PUBLICANDO...";
 
@@ -861,6 +902,7 @@ $("#game-form")?.addEventListener("submit", async event => {
 
     form.reset();
     clearCoverPreview();
+    updateCueField();
     descriptionManuallyEdited = false;
 
   } catch (error) {
@@ -873,7 +915,7 @@ $("#game-form")?.addEventListener("submit", async event => {
 });
 
 /* =========================
-   INICIAR
+INICIAR
 ========================= */
 
 checkSession();
